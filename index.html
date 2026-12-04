@@ -45,7 +45,8 @@ canvas{display:block;width:100%;height:260px;border-radius:8px}
 </header>
 <style>
 .live{margin-top:8px;border-top:1px solid var(--line);padding-top:8px}
-.live[hidden]{display:none}
+.live[hidden],canvas[hidden]{display:none}
+.topbtn{width:100%;min-height:38px;margin-bottom:8px;color:var(--dim);font-size:14px}
 #cv2{height:170px}
 .livectl{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;margin-top:6px}
 .livectl label,.livectl output{color:var(--dim);font-size:14px}
@@ -53,6 +54,7 @@ canvas{display:block;width:100%;height:260px;border-radius:8px}
 .livectl button{grid-column:1/-1}
 </style>
 <section class="graph">
+  <button id="topBtn" class="topbtn" hidden></button>
   <canvas id="cv"></canvas>
   <div class="live" id="livebox" hidden>
     <canvas id="cv2" aria-label="Bewegter Graph"></canvas>
@@ -117,7 +119,7 @@ const COLORS=['#4cc9f0','#f72585','#b5e48c','#ffd166','#9d4edd','#ff9f1c','#2ec4
 const FMIN=20,FMAX=20000,FABS_MIN=1;
 const $=id=>document.getElementById(id);
 const WIN_MAX_LOG=Math.log10(5000);
-const S={tones:[],nextId:1,playing:false,vol:0.6,winLog:1,auto:true,showSum:true,showSingle:true,live:false,autoSpd:true,spdLog:-3};
+const S={topOpen:true,tones:[],nextId:1,playing:false,vol:0.6,winLog:1,auto:true,showSum:true,showSingle:true,live:false,autoSpd:true,spdLog:-3};
 
 /* Speichern */
 function save(){try{localStorage.setItem('multiton',JSON.stringify({tones:S.tones,nextId:S.nextId,vol:S.vol,winLog:S.winLog,auto:S.auto,showSum:S.showSum,showSingle:S.showSingle,live:S.live,autoSpd:S.autoSpd,spdLog:S.spdLog}))}catch(e){}}
@@ -349,8 +351,15 @@ const spdEl=$('spd');
 function setAutoSpd(on){S.autoSpd=on;$('autoSpd').classList.toggle('on',on);spdEl.disabled=on;spdEl.style.opacity=on?.45:1}
 spdEl.addEventListener('input',()=>{S.spdLog=parseFloat(spdEl.value);save()});
 $('autoSpd').addEventListener('click',()=>{setAutoSpd(!S.autoSpd);if(!S.autoSpd)spdEl.value=S.spdLog;save()});
+function setTop(open){
+  S.topOpen=open;V1.c.hidden=!open;
+  $('topBtn').textContent=open?'▾ Zeitgraph oben ausblenden':'▸ Zeitgraph oben einblenden';
+  if(open){sizeView(V1);draw()}
+}
+$('topBtn').addEventListener('click',()=>setTop(!S.topOpen));
 function setLive(on){
-  S.live=on;$('liveBtn').classList.toggle('on',on);$('livebox').hidden=!on;
+  S.live=on;$('liveBtn').classList.toggle('on',on);$('livebox').hidden=!on;$('topBtn').hidden=!on;
+  setTop(!on);
   if(on){resize();startLive()}
 }
 $('liveBtn').addEventListener('click',()=>{setLive(!S.live);save()});
