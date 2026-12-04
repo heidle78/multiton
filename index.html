@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Multiton">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0e1116">
+<title>Multiton</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<style>
+:root{--bg:#0e1116;--panel:#171c24;--line:#2a323e;--txt:#e8ecf1;--dim:#8b95a5;--acc:#4cc9f0;--sum:#ffffff;--bad:#ff6b6b}
+@media (prefers-color-scheme:light){:root{--bg:#f3f5f8;--panel:#ffffff;--line:#d5dbe3;--txt:#161b22;--dim:#5b6676;--acc:#0a7fb0;--sum:#111111}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+body{padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));max-width:900px;margin:0 auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:44px;min-width:44px;padding:0 14px;cursor:pointer;touch-action:manipulation}
+button:active{filter:brightness(1.25)}
+button.on{border-color:var(--acc);color:var(--acc)}
+button.primary{background:var(--acc);color:#001018;border-color:var(--acc);font-weight:600}
+input[type=range]{width:100%;height:32px;accent-color:var(--acc)}
+input[type=number]{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:10px;height:44px;width:110px;padding:0 10px;text-align:right}
+</style>
+</head>
+<body>
+
+<style>
+header{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+header h1{font-size:20px;margin:0;flex:1}
+.graph{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:8px}
+canvas{display:block;width:100%;height:260px;border-radius:8px}
+.gctl{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;margin-top:8px}
+.gctl label{color:var(--dim);font-size:14px}
+.gctl output{color:var(--dim);font-size:14px;min-width:70px;text-align:right}
+.toggles{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+</style>
+<header>
+  <h1>Multiton</h1>
+  <button id="play" class="primary" aria-label="Wiedergabe starten oder stoppen">▶ Start</button>
+</header>
+<section class="graph">
+  <canvas id="cv"></canvas>
+  <div class="gctl">
+    <label for="win">Zeit</label>
+    <input id="win" type="range" min="-0.3" max="3" step="0.01" value="1">
+    <output id="winOut"></output>
+    <label for="vol">Laut</label>
+    <input id="vol" type="range" min="0" max="1" step="0.01" value="0.6">
+    <output id="volOut"></output>
+  </div>
+  <div class="toggles">
+    <button id="auto" class="on">Zeit automatisch</button>
+    <button id="sumBtn" class="on">Summenkurve</button>
+    <button id="singleBtn" class="on">Einzelkurven</button>
+  </div>
+</section>
+
+<style>
+#list{display:flex;flex-direction:column;gap:10px;margin:12px 0}
+.tone{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px;border-left:6px solid var(--c)}
+.tone.muted .hz,.tone.hidden .hz{opacity:.55}
+.row1{display:flex;align-items:center;gap:8px}
+.row1 .sp{flex:1}
+.unit{color:var(--dim)}
+.ib{padding:0;width:44px;display:grid;place-items:center}
+.ib svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ib.off{color:var(--bad);border-color:var(--bad)}
+.row2{display:grid;grid-template-columns:48px 1fr;align-items:center;gap:8px;margin-top:4px}
+.row2 span{color:var(--dim);font-size:13px}
+.empty{color:var(--dim);text-align:center;padding:18px}
+#add{width:100%}
+.note{color:var(--dim);font-size:13px;margin-top:14px}
+</style>
+<section>
+  <div id="list"></div>
+  <button id="add">+ Ton hinzufügen</button>
+  <p class="note">Alle Töne sind Sinustöne und starten phasengleich. Stumm = nicht hörbar, aber im Graph sichtbar. Ausblenden = hörbar, aber nicht als Einzelkurve gezeichnet.</p>
+</section>
+
+<script>
+(function(){
+const COLORS=['#4cc9f0','#f72585','#b5e48c','#ffd166','#9d4edd','#ff9f1c','#2ec4b6','#ef476f'];
+const FMIN=20,FMAX=20000,FABS_MIN=1;
+const $=id=>document.getElementById(id);
+const S={tones:[],nextId:1,playing:false,vol:0.6,winLog:1,auto:true,showSum:true,showSingle:true};
+
+/* Speichern */
+function save(){try{localStorage.setItem('multiton',JSON.stringify({tones:S.tones,nextId:S.nextId,vol:S.vol,winLog:S.winLog,auto:S.auto,showSum:S.showSum,showSingle:S.showSingle}))}catch(e){}}
+function load(){try{const d=JSON.parse(localStorage.getItem('multiton')||'null');if(d&&Array.isArray(d.tones)){Object.assign(S,d);S.playing=false}}catch(e){}}
+load();
+if(!S.tones.length){S.tones=[{id:1,f:440,a:0.8,muted:false,hidden:false,color:COLORS[0]},{id:2,f:660,a:0.6,muted:false,hidden:false,color:COLORS[1]}];S.nextId=3}
+
+/* Audio */
+let ctx=null,master=null,nodes=new Map(),keepAlive=null;
+function ensureCtx(){
+  if(ctx)return;
+  const AC=window.AudioContext||window.webkitAudioContext;
+  ctx=new AC();master=ctx.createGain();master.connect(ctx.destination);
+}
+function silentLoop(start){
+  /* iOS: Ton auch bei aktivem Stummschalter */
+  try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
+  try{
+    if(!keepAlive){
+      const n=8000,b=new ArrayBuffer(44+n*2),v=new DataView(b);
+      const w=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};
+      w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,16000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
+      keepAlive=new Audio(URL.createObjectURL(new Blob([b],{type:'audio/wav'})));keepAlive.loop=true;keepAlive.volume=0.01;
+    }
+    if(start){const p=keepAlive.play();if(p&&p.catch)p.catch(()=>{})}else keepAlive.pause();
+  }catch(e){}
+}
+function syncAudio(){
+  if(!ctx)return;
+  const ids=new Set(S.tones.map(t=>t.id));
+  for(const [id,n] of nodes){if(!ids.has(id)){try{n.osc.stop()}catch(e){}n.osc.disconnect();n.g.disconnect();nodes.delete(id)}}
+  let sum=0;
+  for(const t of S.tones){
+    let n=nodes.get(t.id);
+    if(!n){const osc=ctx.createOscillator(),g=ctx.createGain();osc.type='sine';g.gain.value=0;osc.connect(g);g.connect(master);osc.start();n={osc,g};nodes.set(t.id,n)}
+    const amp=t.muted?0:t.a;sum+=amp;
+    n.osc.frequency.setTargetAtTime(t.f,ctx.currentTime,0.01);
+    n.g.gain.setTargetAtTime(amp,ctx.currentTime,0.02);
+  }
+  master.gain.setTargetAtTime(S.vol/Math.max(1,sum),ctx.currentTime,0.02);
+}
+async function setPlaying(on){
+  S.playing=on;
+  if(on){ensureCtx();silentLoop(true);try{await ctx.resume()}catch(e){}syncAudio()}
+  else{if(ctx){try{await ctx.suspend()}catch(e){}}silentLoop(false)}
+  $('play').textContent=on?'■ Stopp':'▶ Start';
+  $('play').classList.toggle('on',on);
+}
+
+/* Graph */
+const cv=$('cv'),g2=cv.getContext('2d');
+let W=0,H=0,dpr=1,raf=0;
+function resize(){dpr=window.devicePixelRatio||1;const r=cv.getBoundingClientRect();W=r.width;H=r.height;cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);g2.setTransform(dpr,0,0,dpr,0,0);draw()}
+function css(v){return getComputedStyle(document.documentElement).getPropertyValue(v).trim()}
+function winMs(){
+  if(S.auto){
+    const fs=S.tones.filter(t=>!t.muted||!t.hidden).map(t=>t.f);
+    if(!fs.length)return 10;
+    const fmin=Math.min(...fs);
+    return Math.min(1000,Math.max(0.5,3000/fmin));
+  }
+  return Math.pow(10,S.winLog);
+}
+function fmtMs(ms){return ms>=100?ms.toFixed(0)+' ms':ms>=10?ms.toFixed(1)+' ms':ms.toFixed(2)+' ms'}
+function draw(){
+  raf=0;if(!W)return;
+  const line=css('--line'),dim=css('--dim'),sumC=css('--sum');
+  g2.clearRect(0,0,W,H);
+  const T=winMs()/1000;
+  /* Raster */
+  g2.lineWidth=1;g2.strokeStyle=line;g2.fillStyle=dim;g2.font='11px -apple-system,sans-serif';
+  for(let i=0;i<=4;i++){const x=Math.round(i*(W-1)/4)+.5;g2.beginPath();g2.moveTo(x,0);g2.lineTo(x,H);g2.stroke();
+    const lbl=fmtMs(T*1000*i/4);g2.textAlign=i===0?'left':i===4?'right':'center';g2.fillText(lbl,Math.min(Math.max(x,22),W-22)+(i===0?-18:i===4?18:0),H-4)}
+  g2.beginPath();g2.moveTo(0,H/2);g2.lineTo(W,H/2);g2.stroke();
+  const act=S.tones.filter(t=>!t.muted);
+  let range=act.reduce((s,t)=>s+t.a,0);
+  const all=S.tones.reduce((s,t)=>s+t.a,0);
+  range=Math.max(range,0.2);
+  if(!S.tones.length){return}
+  const pad=14,amp=(H/2-pad),N=Math.max(2,Math.floor(W));
+  const y=v=>H/2-v/range*amp;
+  const TWO=2*Math.PI;
+  if(S.showSingle){
+    for(const t of S.tones){
+      if(t.hidden)continue;
+      g2.beginPath();g2.strokeStyle=t.color;g2.lineWidth=1.5;g2.globalAlpha=t.muted?0.35:0.85;
+      if(t.muted)g2.setLineDash([5,4]);else g2.setLineDash([]);
+      for(let i=0;i<N;i++){const tm=T*i/(N-1);const v=t.a*Math.sin(TWO*t.f*tm);i?g2.lineTo(i*(W-1)/(N-1),y(v)):g2.moveTo(0,y(v))}
+      g2.stroke();
+    }
+    g2.setLineDash([]);g2.globalAlpha=1;
+  }
+  if(S.showSum&&act.length){
+    g2.beginPath();g2.strokeStyle=sumC;g2.lineWidth=2.5;g2.lineJoin='round';
+    for(let i=0;i<N;i++){const tm=T*i/(N-1);let v=0;for(const t of act)v+=t.a*Math.sin(TWO*t.f*tm);i?g2.lineTo(i*(W-1)/(N-1),y(v)):g2.moveTo(0,y(v))}
+    g2.stroke();
+  }
+  $('winOut').textContent=fmtMs(T*1000);
+}
+function redraw(){if(!raf)raf=requestAnimationFrame(draw)}
+
+/* Liste */
+const ICON={
+  vol:'<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 010 7"/></svg>',
+  mute:'<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M17 9l5 6M22 9l-5 6"/></svg>',
+  eye:'<svg viewBox="0 0 24 24"><path d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7S18.5 19 12 19 1.5 12 1.5 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+  eyeoff:'<svg viewBox="0 0 24 24"><path d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7S18.5 19 12 19 1.5 12 1.5 12z"/><path d="M3 3l18 18"/></svg>',
+  del:'<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>'
+};
+const f2s=f=>Math.round(f*100)/100;
+const toSlider=f=>Math.log(Math.min(FMAX,Math.max(FMIN,f))/FMIN)/Math.log(FMAX/FMIN);
+const fromSlider=s=>FMIN*Math.pow(FMAX/FMIN,s);
+function changed(){syncAudio();redraw();save()}
+function buildList(){
+  const list=$('list');list.innerHTML='';
+  if(!S.tones.length){list.innerHTML='<div class="empty">Noch kein Ton. Füge unten einen hinzu.</div>';return}
+  for(const t of S.tones){
+    const el=document.createElement('div');
+    el.className='tone'+(t.muted?' muted':'')+(t.hidden?' hidden':'');el.style.setProperty('--c',t.color);
+    el.innerHTML=
+     '<div class="row1"><input class="hz" type="number" inputmode="decimal" min="1" max="20000" step="any" aria-label="Frequenz in Hertz"><span class="unit">Hz</span><span class="sp"></span>'+
+     '<button class="ib mute" aria-label="Stummschalten"></button><button class="ib hide" aria-label="Ausblenden"></button><button class="ib del" aria-label="Löschen">'+ICON.del+'</button></div>'+
+     '<div class="row2"><span>Freq.</span><input class="fs" type="range" min="0" max="1" step="0.0005" aria-label="Frequenz Regler"><span>Pegel</span><input class="as" type="range" min="0" max="1" step="0.01" aria-label="Pegel"></div>';
+    const hz=el.querySelector('.hz'),fs=el.querySelector('.fs'),as=el.querySelector('.as'),bm=el.querySelector('.mute'),bh=el.querySelector('.hide');
+    const paint=()=>{bm.innerHTML=t.muted?ICON.mute:ICON.vol;bm.classList.toggle('off',t.muted);bh.innerHTML=t.hidden?ICON.eyeoff:ICON.eye;bh.classList.toggle('off',t.hidden);el.classList.toggle('muted',t.muted);el.classList.toggle('hidden',t.hidden)};
+    hz.value=f2s(t.f);fs.value=toSlider(t.f);as.value=t.a;paint();
+    hz.addEventListener('input',()=>{const v=parseFloat(String(hz.value).replace(',','.'));if(isFinite(v)&&v>=FABS_MIN&&v<=FMAX){t.f=v;fs.value=toSlider(v);changed()}});
+    hz.addEventListener('blur',()=>{hz.value=f2s(t.f)});
+    fs.addEventListener('input',()=>{t.f=f2s(fromSlider(parseFloat(fs.value)));hz.value=t.f;changed()});
+    as.addEventListener('input',()=>{t.a=parseFloat(as.value);changed()});
+    bm.addEventListener('click',()=>{t.muted=!t.muted;paint();changed()});
+    bh.addEventListener('click',()=>{t.hidden=!t.hidden;paint();changed()});
+    el.querySelector('.del').addEventListener('click',()=>{S.tones=S.tones.filter(x=>x!==t);buildList();changed()});
+    list.appendChild(el);
+  }
+}
+
+/* Bedienung */
+$('add').addEventListener('click',()=>{
+  const used=new Set(S.tones.map(t=>t.color));
+  const color=COLORS.find(c=>!used.has(c))||COLORS[S.nextId%COLORS.length];
+  const last=S.tones.length?S.tones[S.tones.length-1].f:330;
+  S.tones.push({id:S.nextId++,f:f2s(Math.min(FMAX,last*1.5)),a:0.7,muted:false,hidden:false,color});
+  buildList();changed();
+});
+$('play').addEventListener('click',()=>setPlaying(!S.playing));
+const winEl=$('win'),volEl=$('vol');
+function setAuto(on){S.auto=on;$('auto').classList.toggle('on',on);winEl.disabled=on;winEl.style.opacity=on?.45:1}
+winEl.addEventListener('input',()=>{S.winLog=parseFloat(winEl.value);redraw();save()});
+volEl.addEventListener('input',()=>{S.vol=parseFloat(volEl.value);$('volOut').textContent=Math.round(S.vol*100)+' %';syncAudio();save()});
+$('auto').addEventListener('click',()=>{setAuto(!S.auto);if(!S.auto){winEl.value=S.winLog}redraw();save()});
+$('sumBtn').addEventListener('click',()=>{S.showSum=!S.showSum;$('sumBtn').classList.toggle('on',S.showSum);redraw();save()});
+$('singleBtn').addEventListener('click',()=>{S.showSingle=!S.showSingle;$('singleBtn').classList.toggle('on',S.showSingle);redraw();save()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.playing&&ctx){ctx.resume().catch(()=>{})}});
+window.addEventListener('resize',resize);
+window.addEventListener('orientationchange',()=>setTimeout(resize,200));
+if(window.matchMedia)matchMedia('(prefers-color-scheme:light)').addEventListener('change',redraw);
+
+/* Start */
+winEl.value=S.winLog;volEl.value=S.vol;$('volOut').textContent=Math.round(S.vol*100)+' %';
+$('sumBtn').classList.toggle('on',S.showSum);$('singleBtn').classList.toggle('on',S.showSingle);
+setAuto(S.auto);buildList();resize();
+
+/* Offline-Betrieb */
+try{if("serviceWorker" in navigator&&location.protocol.indexOf("http")===0){navigator.serviceWorker.register("sw.js").catch(()=>{})}}catch(e){}
+})();
+</script>
+</body>
+</html>
